@@ -1,0 +1,150 @@
+// This is your Prisma schema file
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum RoleType {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum IntegrationStatus {
+  ACTIVE
+  INACTIVE
+  ERROR
+  PENDING
+}
+
+enum AuditAction {
+  USER_LOGIN
+  USER_CREATED
+  USER_UPDATED
+  COMPANY_CREATED
+  COMPANY_UPDATED
+  INTEGRATION_CONNECTED
+  INTEGRATION_DISCONNECTED
+  SYNC_EXECUTED
+  TOKEN_REFRESHED
+}
+
+// ─── Core Entities ───────────────────────────────────────────────────────────
+
+model Organization {
+  id        String    @id @default(cuid())
+  name      String
+  slug      String    @unique
+  plan      String    @default("free")
+  companies Company[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@map("organizations")
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  passwordHash String
+  firstName    String
+  lastName     String
+  isActive     Boolean      @default(true)
+  memberships  Membership[]
+  refreshToken String?
+  auditLogs    AuditLog[]
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@map("users")
+}
+
+model Company {
+  id             String                @id @default(cuid())
+  name           String
+  slug           String
+  organizationId String
+  organization   Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  memberships    Membership[]
+  integrations   IntegrationConnection[]
+  auditLogs      AuditLog[]
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  @@unique([slug, organizationId])
+  @@map("companies")
+}
+
+model Membership {
+  id          String       @id @default(cuid())
+  userId      String
+  companyId   String
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company     Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  role        RoleType     @default(MEMBER)
+  permissions Permission[]
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@unique([userId, companyId])
+  @@map("memberships")
+}
+
+model Permission {
+  id           String     @id @default(cuid())
+  membershipId String
+  membership   Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  permission   String     // e.g. "company.read", "finance.write"
+  createdAt    DateTime   @default(now())
+
+  @@unique([membershipId, permission])
+  @@map("permissions")
+}
+
+// ─── Integrations ────────────────────────────────────────────────────────────
+
+model IntegrationConnection {
+  id                String            @id @default(cuid())
+  companyId         String
+  company           Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  providerName      String            // "stripe", "plaid", etc.
+  accountId         String?
+  accessTokenEnc    String?           // encrypted placeholder
+  status            IntegrationStatus @default(PENDING)
+  metadata          Json?
+  lastSyncAt        DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  @@unique([companyId, providerName])
+  @@map("integration_connections")
+}
+
+// ─── Audit Logging ───────────────────────────────────────────────────────────
+
+model AuditLog {
+  id        String      @id @default(cuid())
+  userId    String?
+  user      User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  companyId String?
+  company   Company?    @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  action    AuditAction
+  metadata  Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime    @default(now())
+
+  @@index([userId])
+  @@index([companyId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
